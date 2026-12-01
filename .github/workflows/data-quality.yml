@@ -1,4 +1,4 @@
-name: Data Quality
+name: NYC Taxi Data Quality
 
 on:
   push:
