@@ -1,0 +1,34 @@
+# Data quality rules for the taxi zone reference list (265 zones of New York City).
+
+table: raw.taxi_zones
+
+rules:
+  - id: DQ-Z01
+    name: Every zone has an id
+    dimension: completeness
+    check: not_null
+    column: LocationID
+    severity: critical
+
+  - id: DQ-Z02
+    name: Zone ids are unique
+    dimension: uniqueness
+    check: unique
+    columns: [LocationID]
+    severity: critical
+
+  - id: DQ-Z03
+    name: Borough is one of the five boroughs, EWR or Unknown
+    dimension: validity
+    check: accepted_values
+    column: Borough
+    values: ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island", "EWR", "Unknown"]
+    severity: major
+
+  - id: DQ-Z04
+    name: The list has the 265 official zones
+    dimension: completeness
+    check: row_count_between
+    min: 265
+    max: 265
+    severity: critical

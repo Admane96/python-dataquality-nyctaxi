@@ -1,0 +1,68 @@
+version: 2
+
+models:
+  - name: fct_trips
+    description: Clean yellow taxi trips (every rejection rule passed).
+    columns:
+      - name: trip_id
+        description: Surrogate key (md5 of the columns that identify a trip).
+        data_tests: [unique, not_null]
+      - name: vendor_id
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2]
+      - name: payment_type_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6]
+      - name: rate_code_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6]
+      - name: passenger_count
+        data_tests: [not_null]
+      - name: pickup_zone_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_zones')
+                field: zone_id
+      - name: dropoff_zone_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_zones')
+                field: zone_id
+
+  - name: quarantine_trips
+    description: Rejected trips, kept with the reason of their rejection.
+    columns:
+      - name: rejection_reason
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [incomplete_record, outside_period, dropoff_before_pickup, duration_over_24h,
+                         negative_amount, invalid_distance, invalid_passenger_count, unknown_rate_code,
+                         total_mismatch]
+
+  - name: dim_zones
+    columns:
+      - name: zone_id
+        data_tests: [unique, not_null]
+
+  - name: daily_revenue_by_borough
+    description: Trips and revenue per day and pick-up borough.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [trip_date, pickup_borough]
+    columns:
+      - name: trip_date
+        data_tests: [not_null]
+      - name: revenue
+        data_tests: [not_null]

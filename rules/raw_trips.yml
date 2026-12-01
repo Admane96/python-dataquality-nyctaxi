@@ -1,0 +1,256 @@
+# Data quality rules for the RAW yellow taxi trips, exactly as published by the NYC TLC.
+#
+# max_failure_rate = the share of rows allowed to break the rule (0.005 = 0.5 %).
+# The source is real data: some rules are broken by design of the source. Their threshold is the
+# observed baseline plus a margin, so the test turns red if the quality gets WORSE than accepted.
+# Rules with max_failure_rate 0 must never be broken.
+# Data dictionary: https://www.nyc.gov/assets/tlc/downloads/pdf/data_dictionary_trip_records_yellow.pdf
+
+table: raw.yellow_trips
+
+rules:
+  # ------------------------------------------------------------------ completeness
+  - id: DQ-C01
+    name: Vendor is filled in
+    dimension: completeness
+    check: not_null
+    column: VendorID
+    severity: major
+    max_failure_rate: 0.08
+    finding: 98,352 trips (7.2 %) have no vendor, no passenger count, no rate code and no payment type.
+
+  - id: DQ-C02
+    name: Passenger count is filled in
+    dimension: completeness
+    check: not_null
+    column: passenger_count
+    severity: minor
+    max_failure_rate: 0.08
+
+  - id: DQ-C03
+    name: Pick-up and drop-off times are filled in
+    dimension: completeness
+    check: expression
+    condition: tpep_pickup_datetime IS NOT NULL AND tpep_dropoff_datetime IS NOT NULL
+    severity: critical
+
+  - id: DQ-C04
+    name: Pick-up and drop-off zones are filled in
+    dimension: completeness
+    check: expression
+    condition: PULocationID IS NOT NULL AND DOLocationID IS NOT NULL
+    severity: critical
+
+  - id: DQ-C05
+    name: Fare and total amounts are filled in
+    dimension: completeness
+    check: expression
+    condition: fare_amount IS NOT NULL AND total_amount IS NOT NULL
+    severity: critical
+
+  - id: DQ-C06
+    name: Missing fields always go together (one block of incomplete records)
+    dimension: completeness
+    check: expression
+    condition: >-
+      (VendorID IS NULL) = (passenger_count IS NULL)
+      AND (VendorID IS NULL) = (RatecodeID IS NULL)
+      AND (VendorID IS NULL) = (payment_type IS NULL)
+      AND (VendorID IS NULL) = (store_and_fwd_flag IS NULL)
+    severity: minor
+
+  # ------------------------------------------------------------------ validity
+  - id: DQ-V01
+    name: Vendor is a known vendor (1 or 2)
+    dimension: validity
+    check: accepted_values
+    column: VendorID
+    values: [1, 2]
+    severity: critical
+
+  - id: DQ-V02
+    name: Payment type is in the data dictionary (1 to 6)
+    dimension: validity
+    check: accepted_values
+    column: payment_type
+    values: [1, 2, 3, 4, 5, 6]
+    severity: major
+
+  - id: DQ-V03
+    name: Rate code is in the data dictionary (1 to 6)
+    dimension: validity
+    check: accepted_values
+    column: RatecodeID
+    values: [1, 2, 3, 4, 5, 6]
+    severity: minor
+    max_failure_rate: 0.00005
+    finding: 36 trips use rate code 99, which does not exist in the data dictionary.
+
+  - id: DQ-V04
+    name: Store-and-forward flag is Y or N
+    dimension: validity
+    check: accepted_values
+    column: store_and_fwd_flag
+    values: ["Y", "N"]
+    severity: minor
+
+  - id: DQ-V05
+    name: Passenger count is between 1 and 6
+    dimension: validity
+    check: between
+    column: passenger_count
+    min: 1
+    max: 6
+    severity: major
+    max_failure_rate: 0.025
+    finding: 26,726 trips carry 0 passengers and 7 trips carry 7 or 8 (2 %).
+
+  - id: DQ-V06
+    name: Trip distance is between 0.01 and 100 miles
+    dimension: validity
+    check: between
+    column: trip_distance
+    min: 0.01
+    max: 100
+    severity: major
+    max_failure_rate: 0.02
+    finding: 19,952 trips have a distance of 0 or less, and 55 trips exceed 100 miles (1.5 %).
+
+  - id: DQ-V07
+    name: Fare amount is not negative
+    dimension: validity
+    check: expression
+    condition: fare_amount >= 0
+    severity: major
+    max_failure_rate: 0.006
+    finding: 6,769 trips (0.49 %) have a negative fare, most likely refunds or cancelled trips.
+
+  - id: DQ-V08
+    name: Total amount is not negative
+    dimension: validity
+    check: expression
+    condition: total_amount >= 0
+    severity: major
+    max_failure_rate: 0.006
+
+  - id: DQ-V09
+    name: Pick-up zone is a real zone (not 264/265 "Unknown")
+    dimension: validity
+    check: accepted_values
+    column: "CASE WHEN PULocationID IN (264, 265) THEN 'unknown' ELSE 'known' END"
+    values: ["known"]
+    severity: minor
+    max_failure_rate: 0.02
+    finding: 20,462 trips (1.5 %) start in zone 264 or 265, which both mean "Unknown".
+
+  # ------------------------------------------------------------------ consistency
+  - id: DQ-K01
+    name: Drop-off is not before pick-up
+    dimension: consistency
+    check: expression
+    condition: tpep_dropoff_datetime >= tpep_pickup_datetime
+    severity: critical
+    max_failure_rate: 0.005
+    finding: 5,642 trips (0.41 %) end before they start.
+
+  - id: DQ-K02
+    name: A trip lasts less than 24 hours
+    dimension: consistency
+    check: expression
+    condition: date_diff('minute', tpep_pickup_datetime, tpep_dropoff_datetime) <= 1440
+    severity: major
+    max_failure_rate: 0.00001
+    finding: 5 trips last more than 24 hours.
+
+  - id: DQ-K03
+    name: Total amount equals the sum of its components
+    dimension: consistency
+    check: expression
+    # Vendor 1 already includes the congestion surcharge in "extra" (see DQ-K06),
+    # so it must not be added a second time for that vendor.
+    condition: >-
+      abs(total_amount - (fare_amount + extra + mta_tax + tip_amount + tolls_amount
+      + improvement_surcharge
+      + CASE WHEN VendorID = 1 THEN 0 ELSE coalesce(congestion_surcharge, 0) END)) <= 0.01
+    severity: critical
+    max_failure_rate: 0.0015
+    finding: 1,441 trips (0.1 %) have a total that does not match their components (gaps of $2, $5 or $1.95).
+
+  - id: DQ-K04
+    name: Cash trips have no tip recorded
+    dimension: consistency
+    check: expression
+    # COALESCE: when payment_type is empty, "payment_type = 2" is NULL, not FALSE (three-valued logic).
+    condition: NOT COALESCE(payment_type = 2 AND tip_amount > 0, FALSE)
+    severity: minor
+    max_failure_rate: 0.00005
+    finding: 33 cash trips have a tip, although the data dictionary says cash tips are not recorded.
+
+  - id: DQ-K05
+    name: A negative fare comes with a total that is not positive
+    dimension: consistency
+    check: expression
+    condition: NOT (fare_amount < 0 AND total_amount > 0)
+    severity: major
+    max_failure_rate: 0.0001
+    finding: 106 trips have a negative fare but a positive total.
+
+  - id: DQ-K06
+    name: Both vendors record the congestion surcharge the same way
+    dimension: consistency
+    check: expression
+    # Vendor 2 keeps "extra" and "congestion_surcharge" separate; vendor 1 puts the surcharge in both.
+    condition: >-
+      VendorID IS DISTINCT FROM 1 OR congestion_surcharge = 0
+      OR abs(total_amount - (fare_amount + extra + mta_tax + tip_amount + tolls_amount
+      + improvement_surcharge + congestion_surcharge)) <= 0.01
+    severity: major
+    max_failure_rate: 0.28
+    finding: >-
+      For vendor 1, the $2.50 congestion surcharge is counted both in "extra" and in
+      "congestion_surcharge" (365,780 trips, 27 % of all trips). Summing the columns overstates revenue.
+
+  # ------------------------------------------------------------------ uniqueness
+  - id: DQ-U01
+    name: No duplicated trip
+    dimension: uniqueness
+    check: unique
+    columns: [VendorID, tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID, fare_amount, total_amount]
+    severity: critical
+
+  # ------------------------------------------------------------------ timeliness
+  - id: DQ-T01
+    name: Pick-up is in the month of the extract (January 2021)
+    dimension: timeliness
+    check: expression
+    condition: tpep_pickup_datetime >= TIMESTAMP '2021-01-01' AND tpep_pickup_datetime < TIMESTAMP '2021-02-01'
+    severity: major
+    max_failure_rate: 0.00005
+    finding: 24 trips are outside January 2021, from 31 December 2008 to 22 February 2021.
+
+  - id: DQ-T02
+    name: Volume is plausible for one month (1 to 2 million trips)
+    dimension: timeliness
+    check: row_count_between
+    min: 1000000
+    max: 2000000
+    severity: critical
+
+  # ------------------------------------------------------------------ referential integrity
+  - id: DQ-R01
+    name: Pick-up zone exists in the zone list
+    dimension: referential integrity
+    check: relationship
+    column: PULocationID
+    to_table: raw.taxi_zones
+    to_column: LocationID
+    severity: critical
+
+  - id: DQ-R02
+    name: Drop-off zone exists in the zone list
+    dimension: referential integrity
+    check: relationship
+    column: DOLocationID
+    to_table: raw.taxi_zones
+    to_column: LocationID
+    severity: critical

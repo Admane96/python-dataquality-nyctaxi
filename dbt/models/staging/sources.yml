@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Files loaded as they are by dq/pipeline.py (no cleaning).
+    schema: raw
+    tables:
+      - name: yellow_trips
+        description: NYC TLC yellow taxi trips, January 2021.
+      - name: taxi_zones
+        description: The 265 taxi zones of New York City.
+        columns:
+          - name: LocationID
+            data_tests: [not_null, unique]

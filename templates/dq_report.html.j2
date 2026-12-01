@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Quality Report – NYC Yellow Taxi, January 2021</title>
+<style>
+  :root { --ink:#1c2430; --muted:#5d6b7c; --line:#e3e8ef; --bg:#f6f8fb; --ok:#1f8a4c; --ok-bg:#e6f4ec;
+          --bad:#c0392b; --bad-bg:#fbeaea; --warn:#a86a00; --warn-bg:#fdf3e1; --accent:#2457c5; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:1080px; margin:0 auto; padding:40px 24px 64px; }
+  h1 { font-size:28px; margin:0 0 4px; } h2 { font-size:20px; margin:40px 0 12px; }
+  .sub { color:var(--muted); margin:0 0 28px; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  .kpi { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; }
+  .kpi b { display:block; font-size:28px; } .kpi span { color:var(--muted); font-size:13px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:14px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12px; font-weight:600; }
+  .pass { color:var(--ok); background:var(--ok-bg); } .fail { color:var(--bad); background:var(--bad-bg); }
+  .critical { color:var(--bad); } .major { color:var(--warn); } .minor { color:var(--muted); }
+  .dim-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; }
+  .dim-head h3 { margin:0; font-size:16px; text-transform:capitalize; }
+  .bar { height:8px; background:var(--line); border-radius:99px; overflow:hidden; margin:6px 0 12px; }
+  .bar i { display:block; height:100%; background:var(--ok); }
+  .finding { border-left:4px solid var(--warn); background:var(--warn-bg); padding:10px 14px; border-radius:6px; margin:8px 0; }
+  .finding b { color:var(--warn); }
+  details { margin-top:4px; } summary { cursor:pointer; color:var(--accent); font-size:13px; }
+  pre { background:#0f1720; color:#e6edf3; padding:10px; border-radius:8px; overflow:auto; font-size:12px; }
+  .note { color:var(--muted); font-size:13px; }
+  @media (max-width:760px) { .kpis { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Data Quality Report</h1>
+  <p class="sub">NYC yellow taxi trips, January 2021 (NYC TLC open data) · generated {{ generated_at }}</p>
+
+  <div class="kpis">
+    <div class="kpi"><b>{{ passed_rules }} / {{ total_rules }}</b><span>rules within their threshold</span></div>
+    <div class="kpi"><b>{{ rules_with_findings }}</b><span>rules with defects found in the source</span></div>
+    {% if totals %}
+    <div class="kpi"><b>{{ "{:,}".format(totals.raw) }}</b><span>raw trips checked</span></div>
+    <div class="kpi"><b>{{ "%.1f" | format(100 * totals.rejected / totals.raw) }} %</b><span>trips quarantined ({{ "{:,}".format(totals.rejected) }})</span></div>
+    {% endif %}
+  </div>
+
+  {% if findings %}
+  <h2>Findings in the source data</h2>
+  {% for f in findings %}
+  <div class="finding"><b>{{ f.id }}</b> – {{ f.finding }}</div>
+  {% endfor %}
+  {% endif %}
+
+  <h2>Rules by quality dimension</h2>
+  <p class="note">Each rule counts the rows that break it. A rule passes when its failure rate stays within its threshold:
+  0 % for rules that must never be broken, the accepted baseline of the source for the others.</p>
+  {% for d in dimensions %}
+  <div class="card">
+    <div class="dim-head"><h3>{{ d.name }}</h3><span class="note">{{ d.passed }} / {{ d.rules | length }} rules passed</span></div>
+    <div class="bar" title="Share of rows passing the weakest rule"><i style="width: {{ "%.2f" | format(100 * d.worst_clean_share) }}%"></i></div>
+    <table>
+      <thead><tr><th>Rule</th><th>Severity</th><th class="num">Rows failing</th><th class="num">Rate</th><th class="num">Threshold</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for r in d.rules %}
+        <tr>
+          <td><b>{{ r.id }}</b> {{ r.name }}<br><span class="note">{{ r.table }} · {{ r.check }}</span>
+            {% if r.sample %}<details><summary>Example rows</summary><pre>{% for row in r.sample %}{{ row | tojson }}
+{% endfor %}</pre></details>{% endif %}</td>
+          <td class="{{ r.severity }}">{{ r.severity }}</td>
+          <td class="num">{{ "{:,}".format(r.failures) }}</td>
+          <td class="num">{{ "%.3f" | format(100 * r.failure_rate) }} %</td>
+          <td class="num">{{ "%.3f" | format(100 * r.max_failure_rate) }} %</td>
+          <td><span class="pill {{ 'pass' if r.passed else 'fail' }}">{{ 'PASS' if r.passed else 'FAIL' }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+
+  {% if breakdown %}
+  <h2>Quarantine: why trips were rejected</h2>
+  <div class="card">
+    <p class="note">Rejected trips are not deleted: they are kept in <code>marts.quarantine_trips</code> with their reason.
+    {{ "{:,}".format(totals.clean) }} clean trips + {{ "{:,}".format(totals.rejected) }} quarantined = {{ "{:,}".format(totals.raw) }} raw trips.</p>
+    <table>
+      <thead><tr><th>Reason</th><th class="num">Trips</th><th class="num">Share of raw</th><th class="num">Amount ($)</th></tr></thead>
+      <tbody>
+      {% for b in breakdown %}
+        <tr><td>{{ b.reason }}</td><td class="num">{{ "{:,}".format(b.trips) }}</td>
+            <td class="num">{{ "%.2f" | format(100 * b.trips / totals.raw) }} %</td>
+            <td class="num">{{ "{:,.2f}".format(b.amount) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if dbt %}
+  <h2>dbt build</h2>
+  <div class="card">
+    <p>{{ dbt.models_ok }} / {{ dbt.models }} models built · {{ dbt.tests_passed }} / {{ dbt.tests }} dbt tests passed
+    {% if dbt.failed %}<br><span class="critical">Failed: {{ dbt.failed | join(", ") }}</span>{% endif %}</p>
+    <p class="note">The lineage of every table is in the <a href="dbt-docs/index.html">dbt documentation</a>.</p>
+  </div>
+  {% endif %}
+</main>
+</body>
+</html>

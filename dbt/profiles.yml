@@ -1,0 +1,8 @@
+nyc_taxi:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      # Same DuckDB file as the raw layer; path relative to the repository root (where dbt is run from).
+      path: "{{ env_var('DQ_WAREHOUSE', 'data/warehouse.duckdb') }}"
+      threads: 4

@@ -1,0 +1,126 @@
+name: Data Quality
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  schedule:
+    - cron: '17 5 * * 1-5' # every weekday morning
+  workflow_dispatch:
+
+concurrency:
+  group: data-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-unit-tests:
+    name: Lint + rule engine unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Ruff (lint and formatting)
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Unit tests of the rule engine (no data needed)
+        run: pytest tests/test_rule_engine.py -q
+
+  data-quality:
+    name: Pipeline + data quality tests
+    needs: [lint-and-unit-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Cache the source files
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/*.csv
+            data/*.csv.gz
+          key: nyc-tlc-${{ hashFiles('dq/config.py') }}
+
+      - name: Extract and load (download, checksum, raw tables)
+        run: python -m dq.pipeline
+
+      - name: Transform and test with dbt
+        id: dbt
+        continue-on-error: true
+        run: dbt build --project-dir dbt --profiles-dir dbt
+
+      - name: dbt documentation (lineage)
+        if: always()
+        run: dbt docs generate --static --project-dir dbt --profiles-dir dbt
+
+      - name: Data quality tests (pytest)
+        id: pytest
+        continue-on-error: true
+        run: >
+          pytest
+          --html=reports/pytest_report.html --self-contained-html
+          --junitxml=reports/junit.xml
+
+      - name: Results on the run page
+        if: always()
+        run: python -m dq.summary >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the reports site
+        if: always()
+        run: |
+          mkdir -p public/dbt-docs
+          cp ci/report-index.html public/index.html
+          cp reports/dq_report.html reports/pytest_report.html reports/junit.xml reports/dq_results.json public/ 2>/dev/null || true
+          cp dbt/target/static_index.html public/dbt-docs/index.html 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: data-quality-reports
+          path: public
+          retention-days: 14
+
+      - name: Fail the job if a check failed
+        if: steps.dbt.outcome == 'failure' || steps.pytest.outcome == 'failure'
+        run: exit 1
+
+  publish-reports:
+    name: Publish reports
+    needs: [data-quality]
+    if: always() && needs.data-quality.result != 'skipped' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: data-quality-reports
+          path: public
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4
