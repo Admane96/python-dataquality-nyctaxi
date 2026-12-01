@@ -216,6 +216,13 @@ for known defects of the source, and zero tolerance again after cleaning (Pander
 **Proving the checks are not blind.** All 30 rules passing could also mean the rules check nothing. → The anomaly
 injection suite: each defect injected into clean data must be found exactly.
 
+**The published scorecard said "0 / 21 dbt tests passed" on a green build.** In CI, `dbt docs generate` runs after
+`dbt build`, and every dbt command rewrites `target/run_results.json`: the report was reading the results of the
+documentation step, where tests are only compiled ("success"), never "pass". Locally the order was different, so the
+bug only appeared online. → The build results are copied to `reports/dbt_build_results.json` right after `dbt build`,
+and the report ignores a results file written by any other dbt command. Lesson: a report is a deliverable too, and
+its numbers must be checked like any other output.
+
 **Example rows could not be shown for some values.** DuckDB returns some numbers as `Decimal`, which JSON cannot
 store. → Converted to float for the report (caught by a unit test).
 
