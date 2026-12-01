@@ -33,10 +33,21 @@ def _quarantine_breakdown() -> tuple[list[dict], dict]:
 
 
 def _dbt_results() -> dict:
-    path = DBT_DIR / "target" / "run_results.json"
-    if not path.exists():
+    """Results of the last `dbt build`.
+
+    Careful: every dbt command rewrites target/run_results.json. After `dbt docs generate`,
+    the file only says that the tests were compiled ("success"), not that they passed.
+    So the build results are copied to reports/dbt_build_results.json right after `dbt build`,
+    and a run_results.json written by another command is ignored.
+    """
+    for path in (REPORTS_DIR / "dbt_build_results.json", DBT_DIR / "target" / "run_results.json"):
+        if path.exists():
+            content = json.loads(path.read_text(encoding="utf-8"))
+            if content.get("args", {}).get("which") == "build":
+                break
+    else:
         return {}
-    results = json.loads(path.read_text(encoding="utf-8"))["results"]
+    results = content["results"]
     tests = [r for r in results if r["unique_id"].startswith("test.")]
     models = [r for r in results if r["unique_id"].startswith("model.")]
     return {
